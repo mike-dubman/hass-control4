@@ -220,9 +220,9 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
         return self._extra_state_attributes.get(ATTR_HUMIDITY)
 
     @property
-    def current_temperature(self) -> float | None:  # type: ignore[override]
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
-        if self.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+        if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT:
             return self._extra_state_attributes.get(ATTR_TEMPERATURE_F)
         return self._extra_state_attributes.get(ATTR_TEMPERATURE_C)
 
@@ -294,7 +294,7 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
         return active_modes
 
     def _get_heat_setpoint(self) -> float | None:
-        if self.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+        if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT:
             if ATTR_SETPOINT_HEAT_F in self._extra_state_attributes:
                 return self._extra_state_attributes.get(ATTR_SETPOINT_HEAT_F)
             if ATTR_HEAT_SETPOINT_F in self._extra_state_attributes:
@@ -307,7 +307,7 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
         return None
 
     def _get_cool_setpoint(self) -> float | None:
-        if self.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+        if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT:
             if ATTR_SETPOINT_COOL_F in self._extra_state_attributes:
                 return self._extra_state_attributes.get(ATTR_SETPOINT_COOL_F)
             if ATTR_COOL_SETPOINT_F in self._extra_state_attributes:
@@ -320,7 +320,7 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
         return None
 
     @property
-    def target_temperature(self) -> float | None:  # type: ignore[override]
+    def native_target_temperature(self) -> float | None:
         """Return the temperature currently set to be reached."""
         if self.hvac_mode == HVACMode.HEAT:
             return self._get_heat_setpoint()
@@ -329,21 +329,21 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
         return None
 
     @property
-    def target_temperature_high(self) -> float | None:  # type: ignore[override]
+    def native_target_temperature_high(self) -> float | None:
         """Return the upper bound target temperature."""
         if self.hvac_mode != HVACMode.HEAT_COOL:
             return None
         return self._get_cool_setpoint()
 
     @property
-    def target_temperature_low(self) -> float | None:  # type: ignore[override]
+    def native_target_temperature_low(self) -> float | None:
         """Return the lower bound target temperature."""
         if self.hvac_mode != HVACMode.HEAT_COOL:
             return None
         return self._get_heat_setpoint()
 
     @property
-    def temperature_unit(self) -> str:  # type: ignore[override]
+    def native_temperature_unit(self) -> str:
         """Return the unit of measurement used by the platform."""
         scale = self._extra_state_attributes.get(ATTR_SCALE, "")
         if "f" in scale.lower():
@@ -353,11 +353,11 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
     @property
     def precision(self) -> float:
         if isinstance(self._thermostat_setup, dict):
-            if self.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+            if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT:
                 res = self._thermostat_setup.get(SETUP_CURRENT_TEMP_RES_F)
                 if res is not None:
                     return res
-            if self.temperature_unit == UnitOfTemperature.CELSIUS:
+            if self.native_temperature_unit == UnitOfTemperature.CELSIUS:
                 res = self._thermostat_setup.get(SETUP_CURRENT_TEMP_RES_C)
                 if res is not None:
                     return res
@@ -366,13 +366,13 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
     @property
     def target_temperature_step(self) -> float:  # type: ignore[override]
         if isinstance(self._thermostat_setup, dict):
-            if self.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+            if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT:
                 res = self._thermostat_setup.get(
                     SETUP_SETPOINT_HEAT_RES_F
                 ) or self._thermostat_setup.get(SETUP_SETPOINT_COOL_RES_F)
                 if res is not None:
                     return res
-            if self.temperature_unit == UnitOfTemperature.CELSIUS:
+            if self.native_temperature_unit == UnitOfTemperature.CELSIUS:
                 res = self._thermostat_setup.get(
                     SETUP_SETPOINT_HEAT_RES_C
                 ) or self._thermostat_setup.get(SETUP_SETPOINT_COOL_RES_C)
@@ -438,7 +438,7 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
         c4_climate = self.create_api_object()
         if self.target_temperature_step >= 1:
             temp = int(temp)
-        if self.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+        if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT:
             await c4_climate.set_cool_setpoint_f(temp)
         else:
             await c4_climate.set_cool_setpoint_c(temp)
@@ -447,18 +447,18 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
         c4_climate = self.create_api_object()
         if self.target_temperature_step >= 1:
             temp = int(temp)
-        if self.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+        if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT:
             await c4_climate.set_heat_setpoint_f(temp)
         else:
             await c4_climate.set_heat_setpoint_c(temp)
 
     def _get_setpoint_deadband(self) -> float:
         if isinstance(self._thermostat_setup, dict):
-            if self.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+            if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT:
                 res = self._thermostat_setup.get(SETUP_SETPOINT_DEADBAND_F)
                 if res is not None:
                     return res
-            if self.temperature_unit == UnitOfTemperature.CELSIUS:
+            if self.native_temperature_unit == UnitOfTemperature.CELSIUS:
                 res = self._thermostat_setup.get(SETUP_SETPOINT_DEADBAND_C)
                 if res is not None:
                     return res
@@ -474,7 +474,7 @@ class Control4Climate(Control4Entity, ClimateEntity):  # type: ignore[misc]
                 if high_temp - low_temp < self._get_setpoint_deadband():
                     # Ensure there is a minimum gap from the new temp. Pick
                     # the temp that is not changing as the one to move.
-                    if abs(high_temp - self.target_temperature_high) < 0.01:
+                    if abs(high_temp - self.native_target_temperature_high) < 0.01:
                         high_temp = low_temp + self._get_setpoint_deadband()
                     else:
                         low_temp = high_temp - self._get_setpoint_deadband()
