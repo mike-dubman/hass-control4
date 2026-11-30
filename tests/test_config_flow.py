@@ -1,7 +1,11 @@
 """Tests for the Control4 config flow."""
 
+from asyncio import TimeoutError as AsyncioTimeoutError
 from unittest.mock import AsyncMock, patch
 
+from aiohttp.client_exceptions import ClientError
+
+from pyControl4.error_handling import NotFound, Unauthorized
 import pytest
 from homeassistant import config_entries, data_entry_flow
 from homeassistant.const import (
@@ -175,20 +179,21 @@ def _add_entry(hass, password="old-password") -> MockConfigEntry:
     return entry
 
 
-async def test_reauth_flow(hass):
+@pytest.mark.parametrize(("authenticate", "director_ok", "error"), FORM_ERRORS)
+async def test_reauth_flow(hass, authenticate, director_ok, error):
     """Reauth shows a form error, then updates the entry with new credentials."""
     entry = _add_entry(hass)
     result = await entry.start_reauth_flow(hass)
     assert result["type"] == data_entry_flow.FlowResultType.FORM
     assert result["step_id"] == "user_reauth"
 
-    auth_patch, director_patch, _ = _patch_validator(AsyncMock(return_value=False))
+    auth_patch, director_patch, _ = _patch_validator(authenticate, director_ok)
     with auth_patch, director_patch:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], USER_INPUT
         )
     assert result["type"] == data_entry_flow.FlowResultType.FORM
-    assert result["errors"] == {"base": config_flow._ERROR_INVALID_AUTH}
+    assert result["errors"] == {"base": error}
 
     auth_patch, director_patch, setup_patch = _patch_validator(_authenticate_ok)
     with auth_patch, director_patch, setup_patch:
@@ -246,3 +251,58 @@ async def test_options_flow_configure(hass):
     assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_SCAN_INTERVAL] == 60
     assert entry.options[CONF_ENTITY_PREPEND_PARENT_NAME] is False
+
+
+@pytest.fixture
+def mock_account():
+    """Patch C4Account in the config flow."""
+    with patch.object(config_flow, "C4Account") as account_cls:
+        account = account_cls.return_value
+        account.get_account_bearer_token = AsyncMock()
+        account.get_account_controllers = AsyncMock(
+            return_value={"controllerCommonName": CONTROLLER_UNIQUE_ID}
+        )
+        account.get_director_bearer_token = AsyncMock(return_value={"token": "token"})
+        yield account
+
+
+async def test_validator_authenticate(hass, mock_account):
+    """Authenticate stores the controller name and director token."""
+    validator = config_flow.Control4Validator("1.2.3.4", "user", "pass", hass)
+
+    assert await validator.authenticate() is True
+    assert validator.controller_unique_id == CONTROLLER_UNIQUE_ID
+    assert validator.director_bearer_token == "token"
+
+
+@pytest.mark.parametrize("exception", [Unauthorized("bad"), NotFound("missing")])
+async def test_validator_authenticate_rejected(hass, mock_account, exception):
+    """Rejected credentials return False."""
+    mock_account.get_account_bearer_token.side_effect = exception
+    validator = config_flow.Control4Validator("1.2.3.4", "user", "pass", hass)
+
+    assert await validator.authenticate() is False
+
+
+@pytest.mark.parametrize("exception", [ClientError, AsyncioTimeoutError])
+async def test_validator_authenticate_cannot_connect(hass, mock_account, exception):
+    """Network errors raise CannotConnect."""
+    mock_account.get_account_bearer_token.side_effect = exception
+    validator = config_flow.Control4Validator("1.2.3.4", "user", "pass", hass)
+
+    with pytest.raises(config_flow.CannotConnect):
+        await validator.authenticate()
+
+
+async def test_validator_connect_to_director(hass):
+    """Connecting to the Director needs a token and a reachable controller."""
+    validator = config_flow.Control4Validator("1.2.3.4", "user", "pass", hass)
+    assert await validator.connect_to_director() is False
+
+    validator.director_bearer_token = "token"
+    with patch.object(config_flow, "C4Director") as director_cls:
+        director_cls.return_value.get_all_item_info = AsyncMock(return_value=[])
+        assert await validator.connect_to_director() is True
+
+        director_cls.return_value.get_all_item_info.side_effect = ClientError
+        assert await validator.connect_to_director() is False
