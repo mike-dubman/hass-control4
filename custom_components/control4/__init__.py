@@ -51,7 +51,6 @@ from .const import (
     CONF_ALARM_NIGHT_MODE,
     CONF_ALARM_VACATION_MODE,
     CONF_CANCEL_TOKEN_REFRESH_CALLBACK,
-    CONF_CONFIG_LISTENER,
     CONF_CONTROLLER_DEVICE_ID,
     CONF_CONTROLLER_UNIQUE_ID,
     CONF_DIRECTOR,
@@ -126,6 +125,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
     entry_data: dict[str, Any] = {}
     entry.runtime_data = entry_data
     config = entry.data
+
+    async def _async_disconnect() -> None:
+        """Release the websocket and token refresh timer, also on failed setup."""
+        if (websocket := entry_data.get(CONF_WEBSOCKET)) is not None:
+            await websocket.sio_disconnect()
+        if (cancel := entry_data.get(CONF_CANCEL_TOKEN_REFRESH_CALLBACK)) is not None:
+            cancel()
+
+    entry.async_on_unload(_async_disconnect)
 
     await refresh_tokens(hass, entry)
     # Copy controller unique id from config to entry_data for use by entities
@@ -219,7 +227,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
                 "Dynalite TCP listener not started: no dynalite_trigger devices in Director data"
             )
 
-    entry_data[CONF_CONFIG_LISTENER] = entry.add_update_listener(update_listener)
+    entry.async_on_unload(entry.add_update_listener(update_listener))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -233,10 +241,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: Control4ConfigEntry) ->
     entry_data = entry.runtime_data
     if entry_data.get(CONF_DYNALITE_ENABLED):
         dynalite_module.stop_dynalite_listener(hass, entry.entry_id)
-    _LOGGER.debug("Disconnecting C4Websocket for config entry unload")
-    await entry_data[CONF_WEBSOCKET].sio_disconnect()
-    _LOGGER.debug("Cancelling scheduled token refresh for config entry unload")
-    entry_data[CONF_CANCEL_TOKEN_REFRESH_CALLBACK]()
 
     if unload_ok:
         _LOGGER.debug("Unloaded entry for %s", entry.entry_id)
