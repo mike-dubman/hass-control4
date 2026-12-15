@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from functools import cached_property
+from functools import cached_property, partial
 from typing import Any
 import random
 from xml.parsers.expat import ExpatError
@@ -221,6 +221,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
     entry_data[CONF_DYNALITE_ENABLED] = entry.options.get(CONF_DYNALITE_ENABLED, False)
     if entry_data[CONF_DYNALITE_ENABLED]:
         if director_has_dynalite_triggers(entry_data):
+            entry.async_on_unload(
+                partial(dynalite_module.stop_dynalite_listener, hass, entry.entry_id)
+            )
             await dynalite_module.setup_dynalite_listener(hass, entry, entry_data)
         else:
             _LOGGER.info(
@@ -237,10 +240,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
 async def async_unload_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> bool:
     """Unload a config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-
-    entry_data = entry.runtime_data
-    if entry_data.get(CONF_DYNALITE_ENABLED):
-        dynalite_module.stop_dynalite_listener(hass, entry.entry_id)
 
     if unload_ok:
         _LOGGER.debug("Unloaded entry for %s", entry.entry_id)

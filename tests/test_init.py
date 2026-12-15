@@ -1,14 +1,21 @@
 """Tests for Control4 config entry setup and unload."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import client_exceptions
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.exceptions import ConfigEntryNotReady
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.control4.const import CONF_CONTROLLER_UNIQUE_ID, DOMAIN
+from custom_components.control4.const import (
+    CONF_CONTROLLER_UNIQUE_ID,
+    CONF_DYNALITE_ENABLED,
+    CONF_DYNALITE_HOST,
+    DOMAIN,
+)
 
 CONTROLLER_UNIQUE_ID = "control4_ea5_001122334455"
 
@@ -85,8 +92,7 @@ async def test_failed_setup_releases_websocket_and_timer(hass, mock_entry, mock_
 
     assert len(websockets) == 2
     for websocket in websockets:
-        websockets[0].sio_disconnect.assert_awaited_once()
-    cancels[0].assert_called_once()
+        websocket.sio_disconnect.assert_awaited_once()
     assert len(cancels) == 2
     for cancel in cancels:
         cancel.assert_called_once()
@@ -114,3 +120,57 @@ async def test_unload_releases_websocket_and_timer(hass, mock_entry, mock_api):
     assert mock_entry.state is ConfigEntryState.NOT_LOADED
     websockets[0].sio_disconnect.assert_awaited_once()
     cancels[0].assert_called_once()
+
+
+async def test_failed_platform_setup_stops_dynalite_listener(
+    hass, mock_entry, mock_api
+):
+    """A retry after a failed platform setup leaves only one Dynalite listener."""
+    _, _, director = mock_api
+    director.get_all_item_info.return_value = [{"id": 10, "proxy": "dynalite_trigger"}]
+    hass.config_entries.async_update_entry(
+        mock_entry,
+        options={CONF_DYNALITE_ENABLED: True, CONF_DYNALITE_HOST: "1.2.3.5"},
+    )
+
+    listeners: list[asyncio.Task] = []
+
+    async def _listen(*args) -> None:
+        listeners.append(asyncio.current_task())
+        await asyncio.Event().wait()
+
+    async def _fail_forward(*args) -> None:
+        await asyncio.sleep(0)  # Let the listener task start
+        raise ConfigEntryNotReady
+
+    with (
+        patch("custom_components.control4.dynalite._run_tcp_listener", _listen),
+        patch(
+            "custom_components.control4.dynalite.director_get_item_properties",
+            AsyncMock(return_value=[]),
+        ),
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            AsyncMock(side_effect=_fail_forward),
+        ) as forward,
+        patch.object(
+            hass.config_entries, "async_unload_platforms", AsyncMock(return_value=True)
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_entry.entry_id)
+        await asyncio.sleep(0)
+        assert mock_entry.state is ConfigEntryState.SETUP_RETRY
+        assert len(listeners) == 1
+        assert listeners[0].cancelled()
+
+        forward.side_effect = None
+        await hass.config_entries.async_reload(mock_entry.entry_id)
+        await asyncio.sleep(0)
+        assert mock_entry.state is ConfigEntryState.LOADED
+        assert len(listeners) == 2
+        assert not listeners[1].done()
+
+        assert await hass.config_entries.async_unload(mock_entry.entry_id)
+        await asyncio.sleep(0)
+        assert listeners[1].cancelled()
