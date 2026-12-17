@@ -184,7 +184,7 @@ async def async_build_location_floor_table(
     """
     # Why: table is entity-centric so "Show table" and "Apply" only deal with
     # devices that actually have HA entities.
-    entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    entry_data = getattr(entry, "runtime_data", None)
     if not entry_data:
         _LOGGER.debug("No entry data for config entry %s", entry.entry_id)
         return []
